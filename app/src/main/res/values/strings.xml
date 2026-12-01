@@ -27,4 +27,35 @@
     <string name="videos_unlike">Unlike</string>
     <string name="videos_share">Share</string>
     <string name="offline_cached_banner">Offline mode — showing cached articles</string>
+    <string name="category_all">All</string>
+    <string name="category_technology">Technology</string>
+    <string name="category_politics">Politics</string>
+    <string name="category_entertainment">Entertainment</string>
+    <string name="category_business">Business</string>
+    <string name="category_sports">Sports</string>
+    <string name="category_science">Science</string>
+    <string name="category_health">Health</string>
+    <string name="sort_label">Sort: %1$s</string>
+    <string name="sort_latest">Latest</string>
+    <string name="sort_oldest">Oldest</string>
+    <string name="sort_source">Source A–Z</string>
+    <string name="alerts_button_desc">Topic alerts</string>
+    <string name="alerts_sheet_title">Breaking News Alerts</string>
+    <string name="alerts_sheet_subtitle">Get notified when topics you follow experience a massive spike in coverage.</string>
+    <string name="alerts_enable_toggle">Push alerts for trend spikes</string>
+    <string name="alerts_permission_needed">Allow notification permission to receive breaking trend alerts.</string>
+    <string name="alerts_permission_granted">Push alerts active for followed topics</string>
+    <string name="alerts_followed_topics">Followed Topics</string>
+    <string name="alerts_custom_topic_hint">Follow a topic (e.g. Climate, AI)…</string>
+    <string name="alerts_follow_button">Follow</string>
+    <string name="alerts_check_now">Check trends now</string>
+    <string name="alerts_no_spike_yet">No massive coverage spikes detected right now.</string>
+    <string name="alerts_spike_detected_summary">%1$s is surging (+%2$d%% • %3$d articles)</string>
+    <string name="notification_channel_breaking_name">Breaking News Spikes</string>
+    <string name="notification_channel_breaking_desc">Alerts when a followed news topic experiences a surge in coverage.</string>
+    <string name="notification_spike_title">Breaking Spike: %1$s (+%2$d%%)</string>
+    <string name="notification_spike_fallback_body">%1$d articles surging in coverage right now.</string>
+    <string name="admob_app_id" translatable="false">ca-app-pub-3940256099942544~3347511713</string>
+    <string name="sponsored_ad_label">Sponsored</string>
+    <string name="ad_banner_preview">News Feed Ad Banner</string>
 </resources>

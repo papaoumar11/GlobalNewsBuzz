@@ -7,8 +7,15 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.api.Article
 import com.example.data.AppDatabase
+import com.example.data.ArticleSortOption
 import com.example.data.NewsRepository
+import com.example.notifications.TopicAlertsPreferences
+import com.example.notifications.TopicAlertsSettings
+import com.example.notifications.TopicTrendMetric
+import com.example.notifications.TrendSpikeAlert
+import com.example.notifications.TrendSpikeDetector
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -16,6 +23,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -34,7 +42,8 @@ class MainViewModel @JvmOverloads constructor(
     private val repository: NewsRepository = NewsRepository(
         articleDao = AppDatabase.getDatabase(application).articleDao(),
         cachedArticleDao = AppDatabase.getDatabase(application).cachedArticleDao()
-    )
+    ),
+    private val topicAlertsPreferences: TopicAlertsPreferences = TopicAlertsPreferences(application)
 ) : AndroidViewModel(application) {
 
     private val _homeState = MutableStateFlow<NewsUiState>(NewsUiState.Loading)
@@ -49,11 +58,44 @@ class MainViewModel @JvmOverloads constructor(
     private val _currentCategory = MutableStateFlow("general")
     val currentCategory: StateFlow<String> = _currentCategory.asStateFlow()
 
+    private val _sortOption = MutableStateFlow(ArticleSortOption.LATEST)
+    val sortOption: StateFlow<ArticleSortOption> = _sortOption.asStateFlow()
+
+    private var fetchJob: Job? = null
+
+    fun setSortOption(option: ArticleSortOption) {
+        _sortOption.value = option
+    }
+
     private val _lastUpdatedTime = MutableStateFlow<String?>(null)
     val lastUpdatedTime: StateFlow<String?> = _lastUpdatedTime.asStateFlow()
 
     private val _refreshEvent = MutableSharedFlow<Boolean>(extraBufferCapacity = 1)
     val refreshEvent: SharedFlow<Boolean> = _refreshEvent.asSharedFlow()
+
+    val topicAlertSettings: StateFlow<TopicAlertsSettings> = topicAlertsPreferences.settingsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), TopicAlertsSettings())
+
+    private val _latestSpikes = MutableStateFlow<List<TrendSpikeAlert>>(emptyList())
+    val latestSpikes: StateFlow<List<TrendSpikeAlert>> = _latestSpikes.asStateFlow()
+
+    private val _isCheckingTrends = MutableStateFlow(false)
+    val isCheckingTrends: StateFlow<Boolean> = _isCheckingTrends.asStateFlow()
+
+    val trendMetrics: StateFlow<List<TopicTrendMetric>> = combine(
+        _homeState,
+        topicAlertSettings
+    ) { state, settings ->
+        val articles = (state as? NewsUiState.Success)?.articles.orEmpty()
+        val chartTopics = (listOf("AI", "Space", "Economy", "Sports", "Tech") + settings.followedTopics)
+            .distinctBy { it.lowercase() }
+            .take(5)
+        TrendSpikeDetector.computeTrendMetrics(
+            topics = chartTopics,
+            articles = articles,
+            baselines = settings.baselines
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _aiSearchState = MutableStateFlow("")
     val aiSearchState: StateFlow<String> = _aiSearchState.asStateFlow()
@@ -179,14 +221,19 @@ class MainViewModel @JvmOverloads constructor(
     }
 
     fun fetchNews(category: String) {
-        _currentCategory.value = category
-        viewModelScope.launch {
+        val normalized = category.ifBlank { "general" }.lowercase()
+        _currentCategory.value = normalized
+        fetchJob?.cancel()
+        fetchJob = viewModelScope.launch {
             _homeState.value = NewsUiState.Loading
             try {
-                val result = repository.fetchTopHeadlinesResult(if (category == "general") null else category)
+                val result = repository.fetchTopHeadlinesResult(normalized)
                 _homeState.value = NewsUiState.Success(result.articles)
                 _isOfflineMode.value = result.isOfflineFallback
                 _lastUpdatedTime.value = formatCurrentTime()
+                if (!result.isOfflineFallback && result.articles.isNotEmpty()) {
+                    evaluateSpikesAsync(result.articles)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -208,6 +255,9 @@ class MainViewModel @JvmOverloads constructor(
                 _isOfflineMode.value = result.isOfflineFallback
                 _lastUpdatedTime.value = formatCurrentTime()
                 _refreshEvent.tryEmit(!result.isOfflineFallback)
+                if (!result.isOfflineFallback && result.articles.isNotEmpty()) {
+                    evaluateSpikesAsync(result.articles)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -217,6 +267,66 @@ class MainViewModel @JvmOverloads constructor(
                 _refreshEvent.tryEmit(false)
             } finally {
                 _isRefreshing.value = false
+            }
+        }
+    }
+
+    private fun evaluateSpikesAsync(articles: List<Article>) {
+        viewModelScope.launch {
+            try {
+                val spikes = repository.evaluateTrendSpikes(
+                    context = getApplication(),
+                    topicAlertsPreferences = topicAlertsPreferences,
+                    articles = articles
+                )
+                if (spikes.isNotEmpty()) {
+                    _latestSpikes.value = spikes
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Non-critical background trend check failure
+            }
+        }
+    }
+
+    fun setBreakingAlertsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            topicAlertsPreferences.setAlertsEnabled(enabled)
+        }
+    }
+
+    fun toggleFollowTopic(topic: String) {
+        viewModelScope.launch {
+            topicAlertsPreferences.toggleTopic(topic)
+        }
+    }
+
+    fun followTopic(topic: String) {
+        viewModelScope.launch {
+            topicAlertsPreferences.followTopic(topic)
+        }
+    }
+
+    fun checkBreakingTrendsNow() {
+        if (_isCheckingTrends.value) return
+        viewModelScope.launch {
+            _isCheckingTrends.value = true
+            try {
+                val articles = (_homeState.value as? NewsUiState.Success)?.articles.orEmpty()
+                val spikes = repository.evaluateTrendSpikes(
+                    context = getApplication(),
+                    topicAlertsPreferences = topicAlertsPreferences,
+                    articles = articles,
+                    forceSearchTopics = true
+                )
+                _latestSpikes.value = spikes
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Keep existing spike state on failure
+            } finally {
+                _isCheckingTrends.value = false
             }
         }
     }

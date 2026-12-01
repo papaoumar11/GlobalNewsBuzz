@@ -30,9 +30,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ads.AdMobConfig
+import com.example.notifications.BreakingNewsNotifier
 import com.example.ui.navigation.MainAppNavigation
 import com.example.ui.theme.AppTheme
 import com.example.viewmodel.MainViewModel
+import com.example.worker.NewsWorkScheduler
+import com.google.android.gms.ads.MobileAds
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
@@ -48,6 +52,14 @@ class MainActivity : ComponentActivity() {
                 putBoolean("had_crash", true)
             }
             previousHandler?.uncaughtException(thread, throwable)
+        }
+
+        runCatching {
+            if (AdMobConfig.isConfigured()) {
+                MobileAds.initialize(this) {}
+            }
+            BreakingNewsNotifier.ensureChannel(applicationContext)
+            NewsWorkScheduler.schedulePeriodicCacheSync(applicationContext)
         }
 
         enableEdgeToEdge()

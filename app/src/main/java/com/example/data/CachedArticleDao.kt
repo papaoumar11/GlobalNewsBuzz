@@ -29,6 +29,9 @@ interface CachedArticleDao {
         }
     }
 
+    @Query("SELECT DISTINCT category FROM cached_articles")
+    suspend fun getCachedCategories(): List<String>
+
     @Query("DELETE FROM cached_articles WHERE cachedAt < :cutoffTimestamp")
-    suspend fun deleteStaleCache(cutoffTimestamp: Long)
+    suspend fun deleteStaleCache(cutoffTimestamp: Long): Int
 }

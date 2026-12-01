@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.content.Context
 import com.example.BuildConfig
 import com.example.api.Article
 import com.example.api.Content
@@ -9,6 +10,10 @@ import com.example.api.NetworkClient
 import com.example.api.NewsApiService
 import com.example.api.Part
 import com.example.api.Source
+import com.example.notifications.BreakingNewsNotifier
+import com.example.notifications.TopicAlertsPreferences
+import com.example.notifications.TrendSpikeAlert
+import com.example.notifications.TrendSpikeDetector
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -44,8 +49,105 @@ class NewsRepository(
             .catch { emit(emptyList()) }
     }
 
+    fun hasLiveNewsApiKey(): Boolean =
+        newsApiOverride != null || configuredNewsApiKey != null
+
+    suspend fun getCachedCategories(): List<String> {
+        val dao = cachedArticleDao ?: return listOf("general")
+        return runCatching {
+            (listOf("general") + dao.getCachedCategories()).distinct()
+        }.getOrDefault(listOf("general"))
+    }
+
+    suspend fun clearStaleArticles(maxAgeMs: Long = DEFAULT_CACHE_MAX_AGE_MS): Int {
+        val dao = cachedArticleDao ?: return 0
+        val cutoff = System.currentTimeMillis() - maxAgeMs
+        return runCatching {
+            dao.deleteStaleCache(cutoff)
+        }.getOrDefault(0)
+    }
+
+    suspend fun refreshCachedCategories(
+        categories: List<String>? = null
+    ): Int {
+        if (cachedArticleDao == null || !hasLiveNewsApiKey()) return 0
+
+        val categoriesToSync = (categories ?: getCachedCategories()).distinct()
+        var refreshedCount = 0
+        for (category in categoriesToSync) {
+            val result = fetchTopHeadlinesResult(category)
+            if (!result.isOfflineFallback && result.articles.isNotEmpty()) {
+                refreshedCount++
+            }
+        }
+        return refreshedCount
+    }
+
+    suspend fun evaluateTrendSpikes(
+        context: Context,
+        topicAlertsPreferences: TopicAlertsPreferences,
+        articles: List<Article>,
+        forceSearchTopics: Boolean = false
+    ): List<TrendSpikeAlert> {
+        val settings = runCatching { topicAlertsPreferences.getSnapshot() }.getOrNull() ?: return emptyList()
+        if (settings.followedTopics.isEmpty()) return emptyList()
+
+        val externalCounts = mutableMapOf<String, Int>()
+        val enrichedArticles = articles.toMutableList()
+        val apiKey = configuredNewsApiKey
+
+        if (forceSearchTopics && (newsApiOverride != null || apiKey != null)) {
+            for (topic in settings.followedTopics) {
+                runCatching {
+                    val searchRes = newsApi.searchNews(
+                        query = topic,
+                        apiKey = apiKey ?: "test_key",
+                        pageSize = 10
+                    )
+                    externalCounts[topic.lowercase()] = searchRes.totalResults
+                    for (article in searchRes.articles) {
+                        if (enrichedArticles.none { it.url == article.url }) {
+                            enrichedArticles.add(article)
+                        }
+                    }
+                }.onFailure { error ->
+                    if (error is CancellationException) throw error
+                }
+            }
+        }
+
+        val spikes = TrendSpikeDetector.detectSpikes(
+            followedTopics = settings.followedTopics,
+            articles = enrichedArticles,
+            baselines = settings.baselines,
+            externalCounts = externalCounts
+        )
+
+        val updatedCounts = settings.followedTopics.associateWith { topic ->
+            val localCount = TrendSpikeDetector.countTopicMatches(topic, enrichedArticles)
+            val externalCount = externalCounts[topic.lowercase()] ?: 0
+            maxOf(localCount, externalCount)
+        }
+
+        runCatching {
+            topicAlertsPreferences.updateBaselines(
+                counts = updatedCounts,
+                alertedTopics = spikes.map { it.topic }.toSet()
+            )
+        }
+
+        if (settings.alertsEnabled && spikes.isNotEmpty()) {
+            BreakingNewsNotifier.notifyTrendSpikes(context, spikes)
+        }
+        return spikes
+    }
+
     suspend fun getTopHeadlines(category: String? = null): List<Article> {
         return fetchTopHeadlinesResult(category).articles
+    }
+
+    companion object {
+        const val DEFAULT_CACHE_MAX_AGE_MS: Long = 24L * 60 * 60 * 1000
     }
 
     suspend fun fetchTopHeadlinesResult(category: String? = null): FetchHeadlinesResult {
@@ -69,8 +171,16 @@ class NewsRepository(
         }
 
         return try {
+            val isPoliticsTopic = cacheKey == "politics"
+            val apiCategory = when {
+                category.isNullOrBlank() || category.equals("general", ignoreCase = true) -> null
+                isPoliticsTopic -> null
+                else -> category.lowercase()
+            }
+            val apiQuery = if (isPoliticsTopic) "politics" else null
             val response = newsApi.getTopHeadlines(
-                category = category,
+                category = apiCategory,
+                query = apiQuery,
                 apiKey = apiKey ?: "test_key"
             )
             val validArticles = response.articles.filter { it.url.isNotBlank() }
@@ -218,30 +328,82 @@ class NewsRepository(
     }
 
     private fun getMockArticles(category: String?): List<Article> {
-        val catStr = category ?: "General"
-        return listOf(
-            Article(
-                source = Source(name = "TechCrunch"),
-                title = "New AI Model Released $catStr",
-                description = "Google just announced a new AI model for mobile devices.",
-                url = "https://example.com/1",
-                publishedAt = "2026-05-29T10:00:00Z"
-            ),
-            Article(
-                source = Source(name = "BBC News"),
-                title = "Global Markets Rally $catStr",
-                description = "Stock markets around the world hit record highs today.",
-                url = "https://example.com/2",
-                publishedAt = "2026-05-29T09:00:00Z"
-            ),
-            Article(
-                source = Source(name = "The Verge"),
-                title = "Next Gen Smartphone Review $catStr",
-                description = "Is the new foldable worth the price? We find out.",
-                url = "https://example.com/3",
-                publishedAt = "2026-05-29T08:00:00Z",
-                urlToImage = "https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?q=80&w=600&auto=format&fit=crop"
+        return when (normalizeCategory(category)) {
+            "technology" -> listOf(
+                Article(
+                    source = Source(name = "TechCrunch"),
+                    title = "Next-Gen Edge AI Chips Ship to Mobile Devices",
+                    description = "Hardware makers unveil faster on-device neural accelerators.",
+                    url = "https://example.com/tech/1",
+                    publishedAt = "2026-12-01T10:00:00Z"
+                ),
+                Article(
+                    source = Source(name = "The Verge"),
+                    title = "Open Source Mobile Frameworks Gain Momentum",
+                    description = "Developers adopt declarative UI tooling across platforms.",
+                    url = "https://example.com/tech/2",
+                    publishedAt = "2026-12-01T08:30:00Z"
+                )
             )
-        )
+            "politics" -> listOf(
+                Article(
+                    source = Source(name = "Reuters"),
+                    title = "Lawmakers Debate Global Digital Trade Accord",
+                    description = "Parliamentary committees review cross-border data standards.",
+                    url = "https://example.com/politics/1",
+                    publishedAt = "2026-12-01T09:45:00Z"
+                ),
+                Article(
+                    source = Source(name = "Associated Press"),
+                    title = "Summit Leaders Outline Clean Energy Policy Targets",
+                    description = "Regional coalitions agree on multi-year infrastructure funding.",
+                    url = "https://example.com/politics/2",
+                    publishedAt = "2026-12-01T07:15:00Z"
+                )
+            )
+            "entertainment" -> listOf(
+                Article(
+                    source = Source(name = "Variety"),
+                    title = "International Film Festival Announces Award Winners",
+                    description = "Independent directors sweep major jury categories this season.",
+                    url = "https://example.com/entertainment/1",
+                    publishedAt = "2026-12-01T09:20:00Z"
+                ),
+                Article(
+                    source = Source(name = "The Hollywood Reporter"),
+                    title = "Live Concert Tours Set New Attendance Milestones",
+                    description = "Global stadium shows expand dates into early next year.",
+                    url = "https://example.com/entertainment/2",
+                    publishedAt = "2026-12-01T06:50:00Z"
+                )
+            )
+            else -> {
+                val catLabel = category?.replaceFirstChar { it.uppercase() } ?: "World"
+                listOf(
+                    Article(
+                        source = Source(name = "TechCrunch"),
+                        title = "New AI Model Released — $catLabel",
+                        description = "Engineers showcase faster on-device intelligence for phones.",
+                        url = "https://example.com/$catLabel/1",
+                        publishedAt = "2026-12-01T10:00:00Z"
+                    ),
+                    Article(
+                        source = Source(name = "BBC News"),
+                        title = "Global Markets Rally — $catLabel",
+                        description = "International indexes post steady gains across major sectors.",
+                        url = "https://example.com/$catLabel/2",
+                        publishedAt = "2026-12-01T09:00:00Z"
+                    ),
+                    Article(
+                        source = Source(name = "The Verge"),
+                        title = "Next Gen Smartphone Review — $catLabel",
+                        description = "Evaluating display durability and battery efficiency.",
+                        url = "https://example.com/$catLabel/3",
+                        publishedAt = "2026-12-01T08:00:00Z",
+                        urlToImage = "https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?q=80&w=600&auto=format&fit=crop"
+                    )
+                )
+            }
+        }
     }
 }
