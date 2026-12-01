@@ -3,12 +3,14 @@ package com.example.data
 import android.content.Context
 import com.example.BuildConfig
 import com.example.api.Article
+import com.example.api.ArticleSentiment
 import com.example.api.Content
 import com.example.api.GeminiApiService
 import com.example.api.GenerateContentRequest
 import com.example.api.NetworkClient
 import com.example.api.NewsApiService
 import com.example.api.Part
+import com.example.api.SentimentResponseParser
 import com.example.api.Source
 import com.example.notifications.BreakingNewsNotifier
 import com.example.notifications.TopicAlertsPreferences
@@ -51,6 +53,9 @@ class NewsRepository(
 
     fun hasLiveNewsApiKey(): Boolean =
         newsApiOverride != null || configuredNewsApiKey != null
+
+    fun hasLiveGeminiApiKey(): Boolean =
+        geminiApiOverride != null || configuredGeminiApiKey != null
 
     suspend fun getCachedCategories(): List<String> {
         val dao = cachedArticleDao ?: return listOf("general")
@@ -311,6 +316,65 @@ class NewsRepository(
         } catch (e: Throwable) {
             "AI summary unavailable: ${e.message ?: "Network error"}"
         }
+    }
+
+    suspend fun analyzeArticlesSentiment(articles: List<Article>): Map<String, ArticleSentiment> {
+        val apiKey = configuredGeminiApiKey
+        if (geminiApiOverride == null && apiKey == null) {
+            return emptyMap()
+        }
+        val candidates = articles.filter {
+            it.url.isNotBlank() && (!it.title.isNullOrBlank() || !it.description.isNullOrBlank())
+        }
+        if (candidates.isEmpty()) return emptyMap()
+
+        val combinedResults = mutableMapOf<String, ArticleSentiment>()
+        for (batch in candidates.chunked(15)) {
+            val articlesPrompt = buildString {
+                batch.forEachIndexed { index, article ->
+                    val title = article.title.orEmpty().replace("\n", " ").trim()
+                    val desc = article.description.orEmpty().replace("\n", " ").trim().take(240)
+                    append("[$index] Title: $title")
+                    if (desc.isNotBlank()) {
+                        append(" | Summary: $desc")
+                    }
+                    append('\n')
+                }
+            }
+            val prompt = """
+                Classify the overall sentiment of each news article below as strictly one of: Positive, Negative, or Neutral.
+                Respond ONLY with a valid JSON array matching the indices, e.g.:
+                [{"index":0,"sentiment":"Positive"},{"index":1,"sentiment":"Neutral"}]
+
+                Articles:
+                $articlesPrompt
+            """.trimIndent()
+
+            runCatching {
+                val response = geminiApi.generateContent(
+                    apiKey = apiKey ?: "test_key",
+                    request = GenerateContentRequest(
+                        contents = listOf(Content(listOf(Part(prompt)))),
+                        systemInstruction = Content(
+                            listOf(
+                                Part(
+                                    "You are a precise news sentiment classifier. Return only raw JSON arrays with index and sentiment ('Positive', 'Negative', or 'Neutral')."
+                                )
+                            )
+                        )
+                    )
+                )
+                val rawText = response.candidates?.firstOrNull()?.content?.parts?.firstOrNull()?.text
+                combinedResults.putAll(SentimentResponseParser.parseBatchResponse(rawText, batch))
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+            }
+        }
+        return combinedResults
+    }
+
+    suspend fun analyzeArticleSentiment(article: Article): ArticleSentiment? {
+        return analyzeArticlesSentiment(listOf(article))[article.url]
     }
 
     fun getFavorites(): Flow<List<Article>> {

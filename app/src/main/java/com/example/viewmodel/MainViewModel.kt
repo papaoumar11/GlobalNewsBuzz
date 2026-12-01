@@ -5,7 +5,9 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ads.FeedInterstitialPolicy
 import com.example.api.Article
+import com.example.api.ArticleSentiment
 import com.example.data.AppDatabase
 import com.example.data.ArticleSortOption
 import com.example.data.NewsRepository
@@ -123,6 +125,42 @@ class MainViewModel @JvmOverloads constructor(
     private val _speakingUrl = MutableStateFlow<String?>(null)
     val speakingUrl: StateFlow<String?> = _speakingUrl.asStateFlow()
 
+    val favoriteUrls: StateFlow<Set<String>> = repository.getFavorites()
+        .map { articles -> articles.map { it.url }.toSet() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    private val _articleSummaries = MutableStateFlow<Map<String, String>>(emptyMap())
+    val articleSummaries: StateFlow<Map<String, String>> = _articleSummaries.asStateFlow()
+
+    private val _summarizingUrls = MutableStateFlow<Set<String>>(emptySet())
+    val summarizingUrls: StateFlow<Set<String>> = _summarizingUrls.asStateFlow()
+
+    private val _articleSentiments = MutableStateFlow<Map<String, ArticleSentiment>>(emptyMap())
+    val articleSentiments: StateFlow<Map<String, ArticleSentiment>> = _articleSentiments.asStateFlow()
+
+    private val _analyzingSentimentUrls = MutableStateFlow<Set<String>>(emptySet())
+    val analyzingSentimentUrls: StateFlow<Set<String>> = _analyzingSentimentUrls.asStateFlow()
+
+    private val interstitialPolicy = FeedInterstitialPolicy()
+    private val _interstitialTriggerCount = MutableStateFlow(0)
+    val interstitialTriggerCount: StateFlow<Int> = _interstitialTriggerCount.asStateFlow()
+
+    private val _interstitialRequests = MutableSharedFlow<Int>(extraBufferCapacity = 1)
+    val interstitialRequests: SharedFlow<Int> = _interstitialRequests.asSharedFlow()
+
+    fun onFeedArticlesViewed(
+        maxArticleNumberViewed: Int,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (interstitialPolicy.shouldTrigger(maxArticleNumberViewed, nowMs)) {
+            interstitialPolicy.recordTriggered(maxArticleNumberViewed, nowMs)
+            _interstitialTriggerCount.value += 1
+            _interstitialRequests.tryEmit(maxArticleNumberViewed)
+            return true
+        }
+        return false
+    }
+
     init {
         runCatching {
             tts = TextToSpeech(application) { status ->
@@ -190,15 +228,49 @@ class MainViewModel @JvmOverloads constructor(
         }
     }
 
-    val favoriteUrls: StateFlow<Set<String>> = repository.getFavorites()
-        .map { articles -> articles.map { it.url }.toSet() }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+    fun hasGeminiApiKey(): Boolean = repository.hasLiveGeminiApiKey()
 
-    private val _articleSummaries = MutableStateFlow<Map<String, String>>(emptyMap())
-    val articleSummaries: StateFlow<Map<String, String>> = _articleSummaries.asStateFlow()
+    fun analyzeSentimentForArticle(article: Article) {
+        if (article.url.isBlank() ||
+            _articleSentiments.value.containsKey(article.url) ||
+            _analyzingSentimentUrls.value.contains(article.url) ||
+            !repository.hasLiveGeminiApiKey()
+        ) {
+            return
+        }
+        analyzeSentimentsAsync(listOf(article))
+    }
 
-    private val _summarizingUrls = MutableStateFlow<Set<String>>(emptySet())
-    val summarizingUrls: StateFlow<Set<String>> = _summarizingUrls.asStateFlow()
+    fun analyzeSentimentsForArticles(articles: List<Article>) {
+        analyzeSentimentsAsync(articles)
+    }
+
+    private fun analyzeSentimentsAsync(articles: List<Article>) {
+        if (!repository.hasLiveGeminiApiKey()) return
+        val pending = articles.filter {
+            it.url.isNotBlank() &&
+                !_articleSentiments.value.containsKey(it.url) &&
+                !_analyzingSentimentUrls.value.contains(it.url)
+        }
+        if (pending.isEmpty()) return
+
+        val pendingUrls = pending.map { it.url }.toSet()
+        viewModelScope.launch {
+            _analyzingSentimentUrls.value = _analyzingSentimentUrls.value + pendingUrls
+            try {
+                val analyzed = repository.analyzeArticlesSentiment(pending)
+                if (analyzed.isNotEmpty()) {
+                    _articleSentiments.value = _articleSentiments.value + analyzed
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Keep UI responsive if Gemini sentiment request fails
+            } finally {
+                _analyzingSentimentUrls.value = _analyzingSentimentUrls.value - pendingUrls
+            }
+        }
+    }
 
     fun summarizeArticle(article: Article) {
         if (_summarizingUrls.value.contains(article.url) || _articleSummaries.value.containsKey(article.url)) return
@@ -231,6 +303,9 @@ class MainViewModel @JvmOverloads constructor(
                 _homeState.value = NewsUiState.Success(result.articles)
                 _isOfflineMode.value = result.isOfflineFallback
                 _lastUpdatedTime.value = formatCurrentTime()
+                if (result.articles.isNotEmpty()) {
+                    analyzeSentimentsAsync(result.articles)
+                }
                 if (!result.isOfflineFallback && result.articles.isNotEmpty()) {
                     evaluateSpikesAsync(result.articles)
                 }
@@ -255,6 +330,9 @@ class MainViewModel @JvmOverloads constructor(
                 _isOfflineMode.value = result.isOfflineFallback
                 _lastUpdatedTime.value = formatCurrentTime()
                 _refreshEvent.tryEmit(!result.isOfflineFallback)
+                if (result.articles.isNotEmpty()) {
+                    analyzeSentimentsAsync(result.articles)
+                }
                 if (!result.isOfflineFallback && result.articles.isNotEmpty()) {
                     evaluateSpikesAsync(result.articles)
                 }

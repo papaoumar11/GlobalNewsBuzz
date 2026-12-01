@@ -58,4 +58,10 @@
     <string name="admob_app_id" translatable="false">ca-app-pub-3940256099942544~3347511713</string>
     <string name="sponsored_ad_label">Sponsored</string>
     <string name="ad_banner_preview">News Feed Ad Banner</string>
+    <string name="sentiment_positive">Positive</string>
+    <string name="sentiment_negative">Negative</string>
+    <string name="sentiment_neutral">Neutral</string>
+    <string name="sentiment_analyzing">Analyzing</string>
+    <string name="sentiment_tag_desc">Sentiment: %1$s</string>
+    <string name="sentiment_analyze_action">Analyze Sentiment</string>
 </resources>

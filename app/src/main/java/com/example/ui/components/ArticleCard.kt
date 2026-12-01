@@ -15,6 +15,9 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.SentimentDissatisfied
+import androidx.compose.material.icons.filled.SentimentNeutral
+import androidx.compose.material.icons.filled.SentimentSatisfied
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -31,6 +34,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,6 +43,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.api.Article
+import com.example.api.ArticleSentiment
 import com.example.viewmodel.MainViewModel
 import kotlin.math.ceil
 import kotlin.math.max
@@ -65,6 +71,11 @@ fun ArticleCard(
 
     val summary = articleSummaries[article.url]
     val isSummarizing = summarizingUrls.contains(article.url)
+    val articleSentiments by viewModel.articleSentiments.collectAsStateWithLifecycle()
+    val analyzingSentimentUrls by viewModel.analyzingSentimentUrls.collectAsStateWithLifecycle()
+    val sentiment = articleSentiments[article.url]
+    val isAnalyzingSentiment = analyzingSentimentUrls.contains(article.url)
+
     var showSummary by remember { mutableStateOf(false) }
     var showReaderSheet by remember { mutableStateOf(false) }
 
@@ -102,13 +113,46 @@ fun ArticleCard(
                     modifier = Modifier.padding(bottom = 4.dp)
                 )
 
-                Text(
-                    text = displayArticle.title ?: "No Title",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Text(
+                        text = displayArticle.title ?: "No Title",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    if (sentiment != null) {
+                        SentimentTag(sentiment = sentiment)
+                    } else if (isAnalyzingSentiment) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.testTag("article_sentiment_loading")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(12.dp),
+                                    strokeWidth = 1.5.dp
+                                )
+                                Text(
+                                    text = stringResource(R.string.sentiment_analyzing),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
 
                 if (!displayArticle.description.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(8.dp))
@@ -350,11 +394,27 @@ fun ArticleCard(
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                Text(
-                    text = displayArticle.title ?: "No Title",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Text(
+                        text = displayArticle.title ?: "No Title",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (sentiment != null) {
+                        SentimentTag(sentiment = sentiment)
+                    } else if (viewModel.hasGeminiApiKey() && !isAnalyzingSentiment) {
+                        AssistChip(
+                            onClick = { viewModel.analyzeSentimentForArticle(article) },
+                            label = { Text(stringResource(R.string.sentiment_analyze_action)) },
+                            modifier = Modifier.testTag("reader_analyze_sentiment_button")
+                        )
+                    }
+                }
 
                 if (!displayArticle.publishedAt.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(6.dp))
@@ -398,6 +458,61 @@ fun ArticleCard(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun SentimentTag(
+    sentiment: ArticleSentiment,
+    modifier: Modifier = Modifier
+) {
+    val labelText = when (sentiment) {
+        ArticleSentiment.POSITIVE -> stringResource(R.string.sentiment_positive)
+        ArticleSentiment.NEGATIVE -> stringResource(R.string.sentiment_negative)
+        ArticleSentiment.NEUTRAL -> stringResource(R.string.sentiment_neutral)
+    }
+    val containerColor = when (sentiment) {
+        ArticleSentiment.POSITIVE -> MaterialTheme.colorScheme.tertiaryContainer
+        ArticleSentiment.NEGATIVE -> MaterialTheme.colorScheme.errorContainer
+        ArticleSentiment.NEUTRAL -> MaterialTheme.colorScheme.secondaryContainer
+    }
+    val contentColor = when (sentiment) {
+        ArticleSentiment.POSITIVE -> MaterialTheme.colorScheme.onTertiaryContainer
+        ArticleSentiment.NEGATIVE -> MaterialTheme.colorScheme.onErrorContainer
+        ArticleSentiment.NEUTRAL -> MaterialTheme.colorScheme.onSecondaryContainer
+    }
+    val icon = when (sentiment) {
+        ArticleSentiment.POSITIVE -> Icons.Filled.SentimentSatisfied
+        ArticleSentiment.NEGATIVE -> Icons.Filled.SentimentDissatisfied
+        ArticleSentiment.NEUTRAL -> Icons.Filled.SentimentNeutral
+    }
+    val semanticsLabel = stringResource(R.string.sentiment_tag_desc, labelText)
+
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = containerColor,
+        modifier = modifier
+            .semantics { contentDescription = semanticsLabel }
+            .testTag("article_sentiment_tag_${sentiment.name.lowercase()}")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = labelText,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = contentColor
+            )
         }
     }
 }

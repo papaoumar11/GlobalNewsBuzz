@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -27,6 +28,7 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -35,6 +37,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.ads.AdMobConfig
+import com.example.ads.InterstitialAdManager
+import com.example.ads.findActivity
 import com.example.data.ArticleSortOption
 import com.example.data.NewsCategories
 import com.example.ui.components.AdMobBannerAd
@@ -47,7 +51,13 @@ import com.example.viewmodel.NewsUiState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(viewModel: MainViewModel) {
+fun HomeScreen(
+    viewModel: MainViewModel,
+    interstitialAdManager: InterstitialAdManager? = null
+) {
+    val context = LocalContext.current
+    val resolvedInterstitialManager = interstitialAdManager ?: remember { InterstitialAdManager() }
+
     val uiState by viewModel.homeState.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val isOfflineMode by viewModel.isOfflineMode.collectAsStateWithLifecycle()
@@ -68,6 +78,21 @@ fun HomeScreen(viewModel: MainViewModel) {
 
     val updatedMessage = stringResource(R.string.feed_updated_message)
     val errorMessage = stringResource(R.string.feed_refresh_error)
+
+    LaunchedEffect(resolvedInterstitialManager) {
+        resolvedInterstitialManager.loadAd(context)
+    }
+
+    LaunchedEffect(viewModel, resolvedInterstitialManager) {
+        viewModel.interstitialRequests.collect {
+            val activity = context.findActivity()
+            if (activity != null) {
+                resolvedInterstitialManager.showIfReady(activity)
+            } else {
+                resolvedInterstitialManager.loadAd(context)
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.refreshEvent.collect { succeeded ->
@@ -381,7 +406,27 @@ fun HomeScreen(viewModel: MainViewModel) {
                             }
                         }
 
+                        val listState = rememberLazyListState()
+
+                        LaunchedEffect(listState, displayedArticles) {
+                            snapshotFlow {
+                                listState.layoutInfo.visibleItemsInfo
+                                    .mapNotNull { info ->
+                                        (info.key as? String)
+                                            ?.substringBefore('_')
+                                            ?.toIntOrNull()
+                                            ?.plus(1)
+                                    }
+                                    .maxOrNull() ?: 0
+                            }.collect { maxArticleViewed ->
+                                if (maxArticleViewed > 0) {
+                                    viewModel.onFeedArticlesViewed(maxArticleViewed)
+                                }
+                            }
+                        }
+
                         LazyColumn(
+                            state = listState,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .testTag("news_feed_list"),

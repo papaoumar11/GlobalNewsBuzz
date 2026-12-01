@@ -58,6 +58,16 @@ class AdMobBannerTest {
         )
         val manifestAppId = appInfo.metaData?.getString("com.google.android.gms.ads.APPLICATION_ID")
         assertEquals(AdMobConfig.APP_ID, manifestAppId)
+
+        @Suppress("DEPRECATION")
+        val packageInfo = context.packageManager.getPackageInfo(
+            context.packageName,
+            PackageManager.GET_PERMISSIONS
+        )
+        val requestedPermissions = packageInfo.requestedPermissions?.toSet().orEmpty()
+        assertTrue(!requestedPermissions.contains("android.permission.ACCESS_ADSERVICES_ATTRIBUTION"))
+        assertTrue(!requestedPermissions.contains("android.permission.ACCESS_ADSERVICES_TOPICS"))
+        assertTrue(!requestedPermissions.contains("android.permission.ACCESS_ADSERVICES_AD_ID"))
     }
 
     @Test
