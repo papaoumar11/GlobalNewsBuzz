@@ -23,8 +23,14 @@ class ErrorHandlingTest {
 
     private class FakeArticleDao : ArticleDao {
         override fun getFavorites(): Flow<List<ArticleEntity>> = flowOf(emptyList())
+        override suspend fun getFavoriteByUrl(url: String): ArticleEntity? = null
+        override fun observeFavoriteByUrl(url: String): Flow<ArticleEntity?> = flowOf(null)
         override suspend fun insertFavorite(article: ArticleEntity) = Unit
+        override suspend fun insertFavorites(articles: List<ArticleEntity>) = Unit
+        override suspend fun updateFavorite(article: ArticleEntity): Int = 0
+        override suspend fun deleteFavoriteEntity(article: ArticleEntity): Int = 0
         override suspend fun deleteFavorite(url: String) = Unit
+        override suspend fun clearAllFavorites(): Int = 0
     }
 
     @Test

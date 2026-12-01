@@ -16,6 +16,7 @@ import com.example.notifications.TopicAlertsSettings
 import com.example.notifications.TopicTrendMetric
 import com.example.notifications.TrendSpikeAlert
 import com.example.notifications.TrendSpikeDetector
+import com.example.security.SecurityUtils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -43,7 +44,8 @@ class MainViewModel @JvmOverloads constructor(
     application: Application,
     private val repository: NewsRepository = NewsRepository(
         articleDao = AppDatabase.getDatabase(application).articleDao(),
-        cachedArticleDao = AppDatabase.getDatabase(application).cachedArticleDao()
+        cachedArticleDao = AppDatabase.getDatabase(application).cachedArticleDao(),
+        articleContentDao = AppDatabase.getDatabase(application).articleContentDao()
     ),
     private val topicAlertsPreferences: TopicAlertsPreferences = TopicAlertsPreferences(application)
 ) : AndroidViewModel(application) {
@@ -64,6 +66,22 @@ class MainViewModel @JvmOverloads constructor(
     val sortOption: StateFlow<ArticleSortOption> = _sortOption.asStateFlow()
 
     private var fetchJob: Job? = null
+    private var refreshJob: Job? = null
+
+    private val _openAlertsRequested = MutableStateFlow(false)
+    val openAlertsRequested: StateFlow<Boolean> = _openAlertsRequested.asStateFlow()
+
+    fun openAlertsForTopic(topic: String?) {
+        val safeTopic = SecurityUtils.sanitizeTopic(topic)
+        if (safeTopic != null) {
+            followTopic(safeTopic)
+        }
+        _openAlertsRequested.value = true
+    }
+
+    fun consumeOpenAlertsRequest() {
+        _openAlertsRequested.value = false
+    }
 
     fun setSortOption(option: ArticleSortOption) {
         _sortOption.value = option
@@ -296,10 +314,13 @@ class MainViewModel @JvmOverloads constructor(
         val normalized = category.ifBlank { "general" }.lowercase()
         _currentCategory.value = normalized
         fetchJob?.cancel()
+        refreshJob?.cancel()
+        _isRefreshing.value = false
         fetchJob = viewModelScope.launch {
             _homeState.value = NewsUiState.Loading
             try {
                 val result = repository.fetchTopHeadlinesResult(normalized)
+                if (_currentCategory.value != normalized) return@launch
                 _homeState.value = NewsUiState.Success(result.articles)
                 _isOfflineMode.value = result.isOfflineFallback
                 _lastUpdatedTime.value = formatCurrentTime()
@@ -312,7 +333,9 @@ class MainViewModel @JvmOverloads constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                _homeState.value = NewsUiState.Error("Failed to fetch news: ${e.message}")
+                if (_currentCategory.value == normalized) {
+                    _homeState.value = NewsUiState.Error("Failed to fetch news: ${SecurityUtils.sanitizeErrorMessage(e)}")
+                }
             }
         }
     }
@@ -320,10 +343,11 @@ class MainViewModel @JvmOverloads constructor(
     fun refreshNews() {
         if (_isRefreshing.value) return
         val category = _currentCategory.value
-        viewModelScope.launch {
+        refreshJob = viewModelScope.launch {
             _isRefreshing.value = true
             try {
                 val result = repository.fetchTopHeadlinesResult(if (category == "general") null else category)
+                if (_currentCategory.value != category) return@launch
                 if (result.articles.isNotEmpty() || _homeState.value !is NewsUiState.Success) {
                     _homeState.value = NewsUiState.Success(result.articles)
                 }
@@ -339,8 +363,8 @@ class MainViewModel @JvmOverloads constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                if (_homeState.value !is NewsUiState.Success) {
-                    _homeState.value = NewsUiState.Error("Failed to fetch news: ${e.message}")
+                if (_currentCategory.value == category && _homeState.value !is NewsUiState.Success) {
+                    _homeState.value = NewsUiState.Error("Failed to fetch news: ${SecurityUtils.sanitizeErrorMessage(e)}")
                 }
                 _refreshEvent.tryEmit(false)
             } finally {
@@ -410,15 +434,16 @@ class MainViewModel @JvmOverloads constructor(
     }
 
     fun searchWithAI(query: String) {
-        if (query.isBlank()) return
+        val safeQuery = SecurityUtils.sanitizeSearchQuery(query)
+        if (safeQuery.isBlank()) return
         viewModelScope.launch {
             _isAiLoading.value = true
             try {
-                _aiSearchState.value = repository.searchNewsWithAI(query)
+                _aiSearchState.value = repository.searchNewsWithAI(safeQuery)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                _aiSearchState.value = "Error: ${e.message}"
+                _aiSearchState.value = "Error: ${SecurityUtils.sanitizeErrorMessage(e)}"
             } finally {
                 _isAiLoading.value = false
             }
@@ -431,8 +456,8 @@ class MainViewModel @JvmOverloads constructor(
                 repository.toggleFavorite(article, isCurrentlyFav)
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Throwable) {
-                e.printStackTrace()
+            } catch (_: Throwable) {
+                // Keep UI state stable on transient DB failure
             }
         }
     }
@@ -444,7 +469,9 @@ class MainViewModel @JvmOverloads constructor(
 
     override fun onCleared() {
         super.onCleared()
-        tts?.stop()
-        tts?.shutdown()
+        runCatching {
+            tts?.stop()
+            tts?.shutdown()
+        }
     }
 }

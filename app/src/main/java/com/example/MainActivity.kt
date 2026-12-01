@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -61,6 +62,7 @@ class MainActivity : ComponentActivity() {
             BreakingNewsNotifier.ensureChannel(applicationContext)
             NewsWorkScheduler.schedulePeriodicCacheSync(applicationContext)
         }
+        handleAlertIntent(intent)
 
         enableEdgeToEdge()
         setContent {
@@ -108,6 +110,20 @@ class MainActivity : ComponentActivity() {
                     MainAppNavigation(viewModel = viewModel)
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleAlertIntent(intent)
+    }
+
+    private fun handleAlertIntent(intent: Intent?) {
+        val alertTopic = intent?.getStringExtra(BreakingNewsNotifier.EXTRA_ALERT_TOPIC)
+        if (!alertTopic.isNullOrBlank()) {
+            viewModel.openAlertsForTopic(alertTopic)
+            intent.removeExtra(BreakingNewsNotifier.EXTRA_ALERT_TOPIC)
         }
     }
 }

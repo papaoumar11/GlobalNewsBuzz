@@ -104,6 +104,7 @@ dependencies {
   implementation(libs.retrofit)
   implementation(libs.converter.kotlinx.serialization)
   implementation(libs.kotlinx.serialization.json)
+  implementation(libs.timber)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)

@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.security.SecurityUtils
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -54,29 +55,28 @@ class TopicAlertsPreferences(
     }
 
     suspend fun toggleTopic(topic: String) {
-        val cleaned = topic.trim()
-        if (cleaned.isEmpty()) return
+        val cleaned = SecurityUtils.sanitizeTopic(topic) ?: return
         dataStore.edit { prefs ->
             val current = (prefs[Keys.FOLLOWED_TOPICS] ?: DEFAULT_FOLLOWED_TOPICS).toMutableSet()
             val existing = current.firstOrNull { it.equals(cleaned, ignoreCase = true) }
             if (existing != null) {
                 current.remove(existing)
-            } else {
+                prefs[Keys.FOLLOWED_TOPICS] = current
+            } else if (current.size < MAX_FOLLOWED_TOPICS) {
                 current.add(cleaned)
+                prefs[Keys.FOLLOWED_TOPICS] = current
             }
-            prefs[Keys.FOLLOWED_TOPICS] = current
         }
     }
 
     suspend fun followTopic(topic: String) {
-        val cleaned = topic.trim()
-        if (cleaned.isEmpty()) return
+        val cleaned = SecurityUtils.sanitizeTopic(topic) ?: return
         dataStore.edit { prefs ->
             val current = (prefs[Keys.FOLLOWED_TOPICS] ?: DEFAULT_FOLLOWED_TOPICS).toMutableSet()
-            if (current.none { it.equals(cleaned, ignoreCase = true) }) {
+            if (current.none { it.equals(cleaned, ignoreCase = true) } && current.size < MAX_FOLLOWED_TOPICS) {
                 current.add(cleaned)
+                prefs[Keys.FOLLOWED_TOPICS] = current
             }
-            prefs[Keys.FOLLOWED_TOPICS] = current
         }
     }
 
@@ -85,21 +85,35 @@ class TopicAlertsPreferences(
         alertedTopics: Set<String> = emptySet(),
         nowMs: Long = System.currentTimeMillis()
     ) {
+        if (counts.isEmpty()) return
         dataStore.edit { prefs ->
             val current = decodeBaselines(prefs[Keys.BASELINES_JSON]).toMutableMap()
             val alertedKeys = alertedTopics.map { it.lowercase() }.toSet()
+            var modified = false
 
             for ((topic, count) in counts) {
-                val key = topic.lowercase()
+                val safeTopic = SecurityUtils.sanitizeTopic(topic) ?: continue
+                val key = safeTopic.lowercase()
                 val prev = current[key]
-                current[key] = TopicBaseline(
-                    topic = topic,
+                val nextLastAlerted = if (key in alertedKeys) nowMs else (prev?.lastAlertedAtMs ?: 0L)
+                val updated = TopicBaseline(
+                    topic = safeTopic,
                     lastCount = count,
-                    lastAlertedAtMs = if (key in alertedKeys) nowMs else (prev?.lastAlertedAtMs ?: 0L)
+                    lastAlertedAtMs = nextLastAlerted
                 )
+                if (prev != updated) {
+                    current[key] = updated
+                    modified = true
+                }
             }
-            prefs[Keys.BASELINES_JSON] = encodeBaselines(current)
+            if (modified) {
+                prefs[Keys.BASELINES_JSON] = encodeBaselines(current)
+            }
         }
+    }
+
+    companion object {
+        const val MAX_FOLLOWED_TOPICS = 20
     }
 
     private fun decodeBaselines(raw: String?): Map<String, TopicBaseline> {

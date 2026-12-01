@@ -1,7 +1,6 @@
 package com.example.ui.components
 
 import android.content.Intent
-import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -44,6 +43,7 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.api.Article
 import com.example.api.ArticleSentiment
+import com.example.security.SecurityUtils
 import com.example.viewmodel.MainViewModel
 import kotlin.math.ceil
 import kotlin.math.max
@@ -82,6 +82,11 @@ fun ArticleCard(
     var showLanguageMenu by remember { mutableStateOf(false) }
     val languages = listOf("Spanish", "French", "German", "Japanese", "Arabic")
     val context = LocalContext.current
+    val safeArticleUri = remember(displayArticle.url) { SecurityUtils.sanitizeWebUrl(displayArticle.url) }
+    val safeShareUrl = remember(displayArticle.url) { SecurityUtils.sanitizeShareUrl(displayArticle.url) }
+    val safeImageUrl = remember(displayArticle.urlToImage) {
+        SecurityUtils.sanitizeWebUrl(displayArticle.urlToImage)?.toString()
+    }
 
     Card(
         modifier = modifier
@@ -93,9 +98,9 @@ fun ArticleCard(
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column {
-            if (!displayArticle.urlToImage.isNullOrBlank()) {
+            if (!safeImageUrl.isNullOrBlank()) {
                 AsyncImage(
-                    model = displayArticle.urlToImage,
+                    model = safeImageUrl,
                     contentDescription = displayArticle.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
@@ -271,14 +276,18 @@ fun ArticleCard(
 
                     IconButton(
                         onClick = {
-                            val sendIntent = Intent().apply {
-                                action = Intent.ACTION_SEND
-                                putExtra(Intent.EXTRA_TEXT, displayArticle.url)
-                                type = "text/plain"
+                            val shareText = safeShareUrl ?: (displayArticle.title ?: "")
+                            if (shareText.isNotBlank()) {
+                                val sendIntent = Intent().apply {
+                                    action = Intent.ACTION_SEND
+                                    putExtra(Intent.EXTRA_TEXT, shareText)
+                                    type = "text/plain"
+                                }
+                                val shareIntent = Intent.createChooser(sendIntent, null)
+                                runCatching { context.startActivity(shareIntent) }
                             }
-                            val shareIntent = Intent.createChooser(sendIntent, null)
-                            runCatching { context.startActivity(shareIntent) }
                         },
+                        enabled = safeShareUrl != null || !displayArticle.title.isNullOrBlank(),
                         modifier = Modifier.testTag("article_share_button")
                     ) {
                         Icon(
@@ -438,10 +447,12 @@ fun ArticleCard(
 
                 Spacer(modifier = Modifier.height(20.dp))
 
-                if (displayArticle.url.isNotBlank()) {
+                if (safeArticleUri != null) {
                     Button(
                         onClick = {
-                            val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(displayArticle.url))
+                            val browserIntent = Intent(Intent.ACTION_VIEW, safeArticleUri).apply {
+                                addCategory(Intent.CATEGORY_BROWSABLE)
+                            }
                             runCatching { context.startActivity(browserIntent) }
                         },
                         modifier = Modifier

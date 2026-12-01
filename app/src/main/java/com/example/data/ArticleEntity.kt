@@ -1,10 +1,14 @@
 package com.example.data
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.example.api.Article
 
-@Entity(tableName = "favorites")
+@Entity(
+    tableName = "favorites",
+    indices = [Index(value = ["timestamp"])]
+)
 data class ArticleEntity(
     @PrimaryKey val url: String,
     val sourceName: String?,

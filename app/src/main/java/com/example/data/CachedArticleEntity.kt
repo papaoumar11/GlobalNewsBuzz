@@ -8,7 +8,11 @@ import com.example.api.Source
 @Entity(
     tableName = "cached_articles",
     primaryKeys = ["category", "url"],
-    indices = [Index(value = ["category"])]
+    indices = [
+        Index(value = ["category"]),
+        Index(value = ["cachedAt"]),
+        Index(value = ["url"])
+    ]
 )
 data class CachedArticleEntity(
     val category: String,

@@ -69,10 +69,18 @@ fun HomeScreen(
     val latestSpikes by viewModel.latestSpikes.collectAsStateWithLifecycle()
     val trendMetrics by viewModel.trendMetrics.collectAsStateWithLifecycle()
     val isCheckingTrends by viewModel.isCheckingTrends.collectAsStateWithLifecycle()
+    val openAlertsRequested by viewModel.openAlertsRequested.collectAsStateWithLifecycle()
 
     var searchQuery by remember { mutableStateOf("") }
     var showSortMenu by remember { mutableStateOf(false) }
     var showAlertsSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(openAlertsRequested) {
+        if (openAlertsRequested) {
+            showAlertsSheet = true
+            viewModel.consumeOpenAlertsRequest()
+        }
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     val pullToRefreshState = rememberPullToRefreshState()
 

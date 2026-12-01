@@ -82,7 +82,8 @@ class NewsCacheSyncWorker(
             val db = AppDatabase.getDatabase(context)
             NewsRepository(
                 articleDao = db.articleDao(),
-                cachedArticleDao = db.cachedArticleDao()
+                cachedArticleDao = db.cachedArticleDao(),
+                articleContentDao = db.articleContentDao()
             )
         }
 
