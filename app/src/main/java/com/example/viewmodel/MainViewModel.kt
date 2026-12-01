@@ -8,13 +8,20 @@ import androidx.lifecycle.viewModelScope
 import com.example.api.Article
 import com.example.data.AppDatabase
 import com.example.data.NewsRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 sealed class NewsUiState {
     object Loading : NewsUiState()
@@ -22,20 +29,35 @@ sealed class NewsUiState {
     data class Error(val message: String) : NewsUiState()
 }
 
-class MainViewModel(application: Application) : AndroidViewModel(application) {
-    private val repository = NewsRepository(AppDatabase.getDatabase(application).articleDao())
-    
+class MainViewModel @JvmOverloads constructor(
+    application: Application,
+    private val repository: NewsRepository = NewsRepository(
+        articleDao = AppDatabase.getDatabase(application).articleDao(),
+        cachedArticleDao = AppDatabase.getDatabase(application).cachedArticleDao()
+    )
+) : AndroidViewModel(application) {
+
     private val _homeState = MutableStateFlow<NewsUiState>(NewsUiState.Loading)
     val homeState: StateFlow<NewsUiState> = _homeState.asStateFlow()
 
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
-    private var currentCategory: String = "general"
+    private val _isOfflineMode = MutableStateFlow(false)
+    val isOfflineMode: StateFlow<Boolean> = _isOfflineMode.asStateFlow()
 
-    private val _aiSearchState = MutableStateFlow<String>("")
+    private val _currentCategory = MutableStateFlow("general")
+    val currentCategory: StateFlow<String> = _currentCategory.asStateFlow()
+
+    private val _lastUpdatedTime = MutableStateFlow<String?>(null)
+    val lastUpdatedTime: StateFlow<String?> = _lastUpdatedTime.asStateFlow()
+
+    private val _refreshEvent = MutableSharedFlow<Boolean>(extraBufferCapacity = 1)
+    val refreshEvent: SharedFlow<Boolean> = _refreshEvent.asSharedFlow()
+
+    private val _aiSearchState = MutableStateFlow("")
     val aiSearchState: StateFlow<String> = _aiSearchState.asStateFlow()
-    
+
     private val _isAiLoading = MutableStateFlow(false)
     val isAiLoading: StateFlow<Boolean> = _isAiLoading.asStateFlow()
 
@@ -60,25 +82,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val speakingUrl: StateFlow<String?> = _speakingUrl.asStateFlow()
 
     init {
-        tts = TextToSpeech(application) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                tts?.language = java.util.Locale.getDefault()
-                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {}
-                    override fun onDone(utteranceId: String?) {
-                        if (utteranceId?.startsWith("TTS_") == true) {
-                            val url = utteranceId.removePrefix("TTS_")
-                            if (_speakingUrl.value == url) {
-                                _speakingUrl.value = null
+        runCatching {
+            tts = TextToSpeech(application) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    tts?.language = Locale.getDefault()
+                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {}
+                        override fun onDone(utteranceId: String?) {
+                            if (utteranceId?.startsWith("TTS_") == true) {
+                                val url = utteranceId.removePrefix("TTS_")
+                                if (_speakingUrl.value == url) {
+                                    _speakingUrl.value = null
+                                }
                             }
                         }
-                    }
-                    override fun onError(utteranceId: String?) {
-                        _speakingUrl.value = null
-                    }
-                })
+
+                        override fun onError(utteranceId: String?) {
+                            _speakingUrl.value = null
+                        }
+                    })
+                }
             }
         }
+        fetchNews("general")
     }
 
     fun speakArticle(article: Article) {
@@ -112,6 +138,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _translatedArticles.value = _translatedArticles.value.toMutableMap().apply {
                     put(article.url, translatedArticle)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 e.printStackTrace()
             } finally {
@@ -140,6 +168,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _articleSummaries.value = _articleSummaries.value.toMutableMap().apply {
                     put(article.url, summary)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 e.printStackTrace()
             } finally {
@@ -148,17 +178,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    init {
-        fetchNews("general")
-    }
-
     fun fetchNews(category: String) {
-        currentCategory = category
+        _currentCategory.value = category
         viewModelScope.launch {
             _homeState.value = NewsUiState.Loading
             try {
-                val articles = repository.getTopHeadlines(if (category == "general") null else category)
-                _homeState.value = NewsUiState.Success(articles)
+                val result = repository.fetchTopHeadlinesResult(if (category == "general") null else category)
+                _homeState.value = NewsUiState.Success(result.articles)
+                _isOfflineMode.value = result.isOfflineFallback
+                _lastUpdatedTime.value = formatCurrentTime()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 _homeState.value = NewsUiState.Error("Failed to fetch news: ${e.message}")
             }
@@ -166,15 +196,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshNews() {
+        if (_isRefreshing.value) return
+        val category = _currentCategory.value
         viewModelScope.launch {
             _isRefreshing.value = true
             try {
-                val articles = repository.getTopHeadlines(if (currentCategory == "general") null else currentCategory)
-                if (articles.isNotEmpty()) {
-                    _homeState.value = NewsUiState.Success(articles)
+                val result = repository.fetchTopHeadlinesResult(if (category == "general") null else category)
+                if (result.articles.isNotEmpty() || _homeState.value !is NewsUiState.Success) {
+                    _homeState.value = NewsUiState.Success(result.articles)
                 }
+                _isOfflineMode.value = result.isOfflineFallback
+                _lastUpdatedTime.value = formatCurrentTime()
+                _refreshEvent.tryEmit(!result.isOfflineFallback)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
-                // If it fails on refresh, we ideally keep the old state and maybe show a snackbar
+                if (_homeState.value !is NewsUiState.Success) {
+                    _homeState.value = NewsUiState.Error("Failed to fetch news: ${e.message}")
+                }
+                _refreshEvent.tryEmit(false)
             } finally {
                 _isRefreshing.value = false
             }
@@ -187,6 +227,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _isAiLoading.value = true
             try {
                 _aiSearchState.value = repository.searchNewsWithAI(query)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 _aiSearchState.value = "Error: ${e.message}"
             } finally {
@@ -199,10 +241,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 repository.toggleFavorite(article, isCurrentlyFav)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 e.printStackTrace()
             }
         }
+    }
+
+    private fun formatCurrentTime(): String {
+        val formatter = SimpleDateFormat("HH:mm", Locale.getDefault())
+        return formatter.format(Date())
     }
 
     override fun onCleared() {

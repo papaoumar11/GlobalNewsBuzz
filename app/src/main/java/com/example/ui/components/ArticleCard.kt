@@ -1,66 +1,83 @@
 package com.example.ui.components
 
 import android.content.Intent
+import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Translate
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.*
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.api.Article
 import com.example.viewmodel.MainViewModel
+import kotlin.math.ceil
+import kotlin.math.max
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ArticleCard(
     article: Article,
     viewModel: MainViewModel,
     modifier: Modifier = Modifier
 ) {
-    val favoriteUrls by viewModel.favoriteUrls.collectAsState()
+    val favoriteUrls by viewModel.favoriteUrls.collectAsStateWithLifecycle()
     val isFavorite = favoriteUrls.contains(article.url)
-    val translatedArticles by viewModel.translatedArticles.collectAsState()
-    val translatingUrls by viewModel.translatingUrls.collectAsState()
+    val translatedArticles by viewModel.translatedArticles.collectAsStateWithLifecycle()
+    val translatingUrls by viewModel.translatingUrls.collectAsStateWithLifecycle()
 
     val displayArticle = translatedArticles[article.url] ?: article
     val isTranslating = translatingUrls.contains(article.url)
 
-    val speakingUrl by viewModel.speakingUrl.collectAsState()
+    val speakingUrl by viewModel.speakingUrl.collectAsStateWithLifecycle()
     val isSpeaking = speakingUrl == article.url
 
-    val articleSummaries by viewModel.articleSummaries.collectAsState()
-    val summarizingUrls by viewModel.summarizingUrls.collectAsState()
-    
+    val articleSummaries by viewModel.articleSummaries.collectAsStateWithLifecycle()
+    val summarizingUrls by viewModel.summarizingUrls.collectAsStateWithLifecycle()
+
     val summary = articleSummaries[article.url]
     val isSummarizing = summarizingUrls.contains(article.url)
     var showSummary by remember { mutableStateOf(false) }
+    var showReaderSheet by remember { mutableStateOf(false) }
 
     var showLanguageMenu by remember { mutableStateOf(false) }
     val languages = listOf("Spanish", "French", "German", "Japanese", "Arabic")
+    val context = LocalContext.current
 
     Card(
         modifier = modifier
-            .fillMaxWidth(),
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable { showReaderSheet = true }
+            .testTag("article_card"),
         shape = RoundedCornerShape(16.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
@@ -76,7 +93,7 @@ fun ArticleCard(
                         .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
                 )
             }
-            
+
             Column(modifier = Modifier.padding(16.dp)) {
                 Text(
                     text = displayArticle.source?.name ?: "News",
@@ -84,7 +101,7 @@ fun ArticleCard(
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(bottom = 4.dp)
                 )
-                
+
                 Text(
                     text = displayArticle.title ?: "No Title",
                     style = MaterialTheme.typography.titleMedium,
@@ -92,7 +109,7 @@ fun ArticleCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                
+
                 if (!displayArticle.description.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
@@ -104,22 +121,20 @@ fun ArticleCard(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
-                
+                Spacer(modifier = Modifier.height(10.dp))
+
+                val wordCount = (displayArticle.content ?: displayArticle.description ?: "")
+                    .split("\\s+".toRegex())
+                    .count { it.isNotBlank() }
+                val readingTimeMin = max(1, ceil(wordCount / 200.0).toInt())
+
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val wordCount = (displayArticle.content ?: displayArticle.description ?: "").split("\\s+".toRegex()).count { it.isNotBlank() }
-                    val readingTimeMin = kotlin.math.max(1, Math.ceil(wordCount / 200.0).toInt())
-                    
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
-                    ) {
+                    if (!displayArticle.publishedAt.isNullOrBlank()) {
                         Text(
-                            text = displayArticle.publishedAt?.take(10) ?: "", // Simplistic date formatting
+                            text = displayArticle.publishedAt.take(10),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -128,118 +143,154 @@ fun ArticleCard(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Text(
-                            text = "$readingTimeMin min read",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
-                    
-                    val context = LocalContext.current
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
-                    ) {
-                        Box {
+                    Text(
+                        text = "$readingTimeMin min read",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box {
+                        IconButton(
+                            onClick = {
+                                if (!isSummarizing) {
+                                    if (summary == null) {
+                                        viewModel.summarizeArticle(article)
+                                        showSummary = true
+                                    } else {
+                                        showSummary = !showSummary
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("article_summarize_button")
+                        ) {
                             if (isSummarizing) {
-                                CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp
+                                )
                             } else {
                                 Icon(
                                     imageVector = Icons.Filled.AutoAwesome,
                                     contentDescription = "AI Summarize",
-                                    tint = if (summary != null && showSummary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier
-                                        .size(24.dp)
-                                        .clickable { 
-                                            if (summary == null) {
-                                                viewModel.summarizeArticle(article)
-                                                showSummary = true
-                                            } else {
-                                                showSummary = !showSummary
-                                            }
-                                        }
+                                    tint = if (summary != null && showSummary) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
                                 )
                             }
                         }
+                    }
 
-                        Box {
+                    Box {
+                        IconButton(
+                            onClick = { if (!isTranslating) showLanguageMenu = true },
+                            modifier = Modifier.testTag("article_translate_button")
+                        ) {
                             if (isTranslating) {
-                                CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp
+                                )
                             } else {
                                 Icon(
                                     imageVector = Icons.Filled.Translate,
                                     contentDescription = "Translate",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier
-                                        .size(24.dp)
-                                        .clickable { showLanguageMenu = true }
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            DropdownMenu(
-                                expanded = showLanguageMenu,
-                                onDismissRequest = { showLanguageMenu = false }
-                            ) {
-                                languages.forEach { lang ->
-                                    DropdownMenuItem(
-                                        text = { Text(lang) },
-                                        onClick = {
-                                            showLanguageMenu = false
-                                            viewModel.translateArticle(article, lang)
-                                        }
-                                    )
-                                }
+                        }
+                        DropdownMenu(
+                            expanded = showLanguageMenu,
+                            onDismissRequest = { showLanguageMenu = false }
+                        ) {
+                            languages.forEach { lang ->
+                                DropdownMenuItem(
+                                    text = { Text(lang) },
+                                    onClick = {
+                                        showLanguageMenu = false
+                                        viewModel.translateArticle(article, lang)
+                                    }
+                                )
                             }
                         }
+                    }
 
+                    IconButton(
+                        onClick = {
+                            val sendIntent = Intent().apply {
+                                action = Intent.ACTION_SEND
+                                putExtra(Intent.EXTRA_TEXT, displayArticle.url)
+                                type = "text/plain"
+                            }
+                            val shareIntent = Intent.createChooser(sendIntent, null)
+                            runCatching { context.startActivity(shareIntent) }
+                        },
+                        modifier = Modifier.testTag("article_share_button")
+                    ) {
                         Icon(
                             imageVector = Icons.Filled.Share,
                             contentDescription = "Share",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clickable {
-                                    val sendIntent: Intent = Intent().apply {
-                                        action = Intent.ACTION_SEND
-                                        putExtra(Intent.EXTRA_TEXT, displayArticle.url)
-                                        type = "text/plain"
-                                    }
-                                    val shareIntent = Intent.createChooser(sendIntent, null)
-                                    context.startActivity(shareIntent)
-                                }
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
 
+                    IconButton(
+                        onClick = { viewModel.speakArticle(article) },
+                        modifier = Modifier.testTag("article_speak_button")
+                    ) {
                         Icon(
-                            imageVector = Icons.Filled.VolumeUp,
+                            imageVector = Icons.AutoMirrored.Filled.VolumeUp,
                             contentDescription = "Read Aloud",
-                            tint = if (isSpeaking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clickable { viewModel.speakArticle(article) }
+                            tint = if (isSpeaking) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
                         )
+                    }
 
+                    IconButton(
+                        onClick = { viewModel.toggleFavorite(displayArticle, isFavorite) },
+                        modifier = Modifier.testTag("article_favorite_button")
+                    ) {
                         Icon(
-                            imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                            imageVector = if (isFavorite) {
+                                Icons.Filled.Favorite
+                            } else {
+                                Icons.Outlined.FavoriteBorder
+                            },
                             contentDescription = "Favorite",
-                            tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clickable { viewModel.toggleFavorite(displayArticle, isFavorite) }
+                            tint = if (isFavorite) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
                         )
                     }
                 }
-                
+
                 AnimatedVisibility(visible = showSummary && summary != null) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 16.dp)
+                            .padding(top = 12.dp)
                             .background(
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                                 shape = RoundedCornerShape(8.dp)
                             )
                             .padding(12.dp)
                     ) {
-                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 imageVector = Icons.Filled.AutoAwesome,
                                 contentDescription = null,
@@ -248,7 +299,7 @@ fun ArticleCard(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "AI Summary",
+                                text = stringResource(R.string.ai_summary_title),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.Bold
@@ -260,6 +311,90 @@ fun ArticleCard(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showReaderSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showReaderSheet = false }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp)
+                    .testTag("article_reader_sheet")
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = displayArticle.source?.name ?: "News",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    IconButton(onClick = { showReaderSheet = false }) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = stringResource(R.string.article_close)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Text(
+                    text = displayArticle.title ?: "No Title",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+
+                if (!displayArticle.publishedAt.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = displayArticle.publishedAt.take(10),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                val bodyText = displayArticle.content?.takeIf { it.isNotBlank() }
+                    ?: displayArticle.description?.takeIf { it.isNotBlank() }
+                    ?: stringResource(R.string.article_no_content)
+                Text(
+                    text = bodyText,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                if (displayArticle.url.isNotBlank()) {
+                    Button(
+                        onClick = {
+                            val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(displayArticle.url))
+                            runCatching { context.startActivity(browserIntent) }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("open_full_article_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.article_open_browser))
                     }
                 }
             }

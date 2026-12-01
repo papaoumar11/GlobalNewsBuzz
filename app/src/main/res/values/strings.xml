@@ -1,3 +1,30 @@
 <resources>
     <string name="app_name">GlobalNewsBuzz</string>
+    <string name="search_news_hint">Search news…</string>
+    <string name="search_news_label">Search</string>
+    <string name="clear_search">Clear search</string>
+    <string name="refresh_news">Refresh news</string>
+    <string name="toggle_theme">Toggle theme</string>
+    <string name="pull_to_refresh_hint">Pull down to refresh</string>
+    <string name="updated_at_format">Updated %1$s</string>
+    <string name="feed_updated_message">Latest news updated</string>
+    <string name="feed_refresh_error">Unable to refresh news. Please try again.</string>
+    <string name="retry">Retry</string>
+    <string name="no_articles_available">No news articles available right now. Pull down to refresh.</string>
+    <string name="no_search_results">No articles match \"%1$s\".</string>
+    <string name="category_world">World</string>
+    <string name="crash_recovery_title">Session Recovered</string>
+    <string name="crash_recovery_message">The app encountered an unexpected error and recovered safely.</string>
+    <string name="crash_recovery_continue">Continue</string>
+    <string name="article_open_browser">Open full article</string>
+    <string name="article_close">Close</string>
+    <string name="article_no_content">No additional preview content is available for this article.</string>
+    <string name="ai_search_title">AI News Search</string>
+    <string name="ai_search_label">What happened in…</string>
+    <string name="ai_search_empty">Ask our AI to summarize the latest news on any topic.</string>
+    <string name="ai_summary_title">AI Summary</string>
+    <string name="videos_like">Like</string>
+    <string name="videos_unlike">Unlike</string>
+    <string name="videos_share">Share</string>
+    <string name="offline_cached_banner">Offline mode — showing cached articles</string>
 </resources>

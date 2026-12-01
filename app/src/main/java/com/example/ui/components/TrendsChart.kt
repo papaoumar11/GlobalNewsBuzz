@@ -46,8 +46,8 @@ fun TrendsChart(modifier: Modifier = Modifier) {
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        if (selectedIndex != null) {
-            val selected = data[selectedIndex!!]
+        val selected = selectedIndex?.let { data.getOrNull(it) }
+        if (selected != null) {
             Text(
                 text = "${selected.keyword}: ${(selected.popularity * 100).toInt()}% Search Surge",
                 style = MaterialTheme.typography.labelMedium,
@@ -76,11 +76,13 @@ fun TrendsChart(modifier: Modifier = Modifier) {
                         val barSpacing = 16.dp.toPx()
                         val totalBars = data.size
                         val availableWidth = canvasWidth - (barSpacing * (totalBars - 1))
-                        val barWidth = availableWidth / totalBars
-
-                        val tappedIndex = ((offset.x) / (barWidth + barSpacing)).toInt()
-                        if (tappedIndex in data.indices) {
-                            selectedIndex = tappedIndex
+                        val barWidth = (availableWidth / totalBars).coerceAtLeast(1f)
+                        val step = barWidth + barSpacing
+                        if (step > 0f) {
+                            val tappedIndex = (offset.x / step).toInt()
+                            if (tappedIndex in data.indices) {
+                                selectedIndex = tappedIndex
+                            }
                         }
                     }
                 }

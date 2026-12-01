@@ -1,21 +1,35 @@
 package com.example
 
-import android.os.Bundle
 import android.content.Context
+import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.runtime.collectAsState
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.navigation.MainAppNavigation
 import com.example.ui.theme.AppTheme
 import com.example.viewmodel.MainViewModel
@@ -26,28 +40,55 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences("crash_prefs", Context.MODE_PRIVATE)
-        val lastCrash = prefs.getString("last_crash", null)
-        
-        Thread.setDefaultUncaughtExceptionHandler { _, e ->
-            prefs.edit().putString("last_crash", e.stackTraceToString()).commit()
-            // Let the default handler do its thing or just exit
-            System.exit(1)
+        val hadPreviousCrash = prefs.getBoolean("had_crash", false)
+
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            prefs.edit(commit = true) {
+                putBoolean("had_crash", true)
+            }
+            previousHandler?.uncaughtException(thread, throwable)
         }
-        
+
         enableEdgeToEdge()
         setContent {
-            val isDarkModeOverrides = viewModel.isDarkMode.collectAsState().value
-            val isSystemDark = androidx.compose.foundation.isSystemInDarkTheme()
+            val isDarkModeOverrides by viewModel.isDarkMode.collectAsStateWithLifecycle()
+            val isSystemDark = isSystemInDarkTheme()
             val useDarkTheme = isDarkModeOverrides ?: isSystemDark
+            var showRecoveryScreen by remember { mutableStateOf(hadPreviousCrash) }
 
             AppTheme(darkTheme = useDarkTheme) {
-                if (lastCrash != null) {
+                if (showRecoveryScreen) {
                     Surface(modifier = Modifier.fillMaxSize()) {
-                        androidx.compose.foundation.layout.Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                            Text("CRASH:", color = MaterialTheme.colorScheme.error)
-                            Text(lastCrash, color = MaterialTheme.colorScheme.error)
-                            androidx.compose.material3.Button(onClick = { prefs.edit().clear().apply() }) {
-                                Text("Clear Crash")
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .safeDrawingPadding()
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = stringResource(R.string.crash_recovery_title),
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = stringResource(R.string.crash_recovery_message),
+                                style = MaterialTheme.typography.bodyMedium,
+                                textAlign = TextAlign.Center,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(20.dp))
+                            Button(
+                                onClick = {
+                                    prefs.edit { remove("had_crash") }
+                                    showRecoveryScreen = false
+                                },
+                                modifier = Modifier.testTag("crash_recovery_continue_button")
+                            ) {
+                                Text(stringResource(R.string.crash_recovery_continue))
                             }
                         }
                     }
